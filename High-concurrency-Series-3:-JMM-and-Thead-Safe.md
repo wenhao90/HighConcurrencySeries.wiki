@@ -1,4 +1,4 @@
-## [Java内存模型](https://github.com/wenhao90/Java/wiki/ConcurrentHashMap-source-code-analysis#java-%E5%86%85%E5%AD%98%E6%A8%A1%E5%9E%8B)
+## Java内存模型
 
 网上很多资料在描述Java内存模型的时候，都会介绍`有一个 主存，然后每个工作线程有自己的 工作内存 。数据在主存中会有一份，在工作内存中也有一份。工作内存和主存之间会有各种原子操作去进行同步`。
 
@@ -6,8 +6,9 @@
 
 但是由于Java版本的不断演变，内存模型也进行了改变。本文只讲述Java内存模型的一些特性，无论是新的内存模型还是旧的内存模型，在明白了这些特性以后，看起来也会更加清晰。
 
+强烈建议参考[ConcurrentHashMap & Java 内存模型](https://github.com/wenhao90/Java/wiki/ConcurrentHashMap-source-code-analysis#java-%E5%86%85%E5%AD%98%E6%A8%A1%E5%9E%8B)
 
-## 原子性
+### 1. 原子性
 
 > 原子性是指一个操作是不可中断的。
 
@@ -17,10 +18,11 @@
 
 假设有两个线程，当第一个线程读取i=1时，还没进行+1操作，切换到第二个线程，此时第二个线程也读取的是i=1。随后两个线程进行后续+1操作，再赋值回去以后，i不是3，而是2。显然数据出现了不一致性。
 
-再比如在32位的JVM上面去读取64位的`long型数值`，也不是一个原子操作(因为一个64位的long型数值在Java内存里占用了两个Slot存储单位)。<br/>
+再比如在32位的JVM上面去读取64位的`long型数值`，也不是一个原子操作(`因为一个64位的long型数值在Java内存里占用了两个Slot存储单位`)。
 当然32位JVM读取`32位整数`是一个原子操作。
 
-#### 有序性
+### 2. 有序性
+
 >在并发时，程序的执行可能就会出现乱序。
 
 计算机在执行代码时，不一定会按照程序的顺序来执行。
@@ -34,7 +36,7 @@ class OrderExample {
     } 
     public void reader() { 
         if (flag) { 
-            int i = a +1;  
+            int i = a + 1;  
         }
     } 
 }
@@ -43,9 +45,10 @@ class OrderExample {
 
 但是因为a=1和flag=true，并没有逻辑上的关联。所以有可能执行的顺序颠倒(重排序)，有可能先执行flag=true，再执行a=1。这时当flag=true时，切换到读线程，此时a=1还没有执行，那么读线程将i=1。
 
-当然这个不是绝对的。是有可能会发生乱序，有可能不发生。<br/>
+当然这个不是绝对的, 有可能会发生乱序，有可能不发生。
+
 那么为什么会发生乱序呢？这个要从cpu指令说起，Java中的代码被编译以后，最后也是转换成汇编码的。<br/>
-一条指令的执行是可以分为很多步骤的，假设cpu指令分为以下几步:
+一条指令的执行是可以分为很多步骤的，假设 *cpu指令* 分为以下几步:
 
 1. 取值 IF
 2. 译码和取寄存器操作数 ID
@@ -55,14 +58,13 @@ class OrderExample {
 
 假设这里有两条指令
 
+![](https://github.com/wenhao90/HighConcurrencySeries/blob/master/images/high_concurrent/13.jpg)
 
-
-
-一般来说我们会认为指令是`串行执行`的，先执行指令1，然后再执行指令2。假设每个步骤需要消耗1个cpu时间周期，那么执行这两个指令需要消耗10个cpu时间周期，这样做效率太低。事实上`指令都是并行执行的`，当然在第一条指令在执行IF的时候，第二条指令是不能进行IF的，因为指令寄存器等不能被同时占用。所以就如上图所示，两条指令是`一种相对错开的方式并行执行`。当指令1执行ID的时候，指令2执行IF。这样只用6个cpu时间周期就执行了两个指令，效率比较高。
+一般来说我们会认为指令是 *串行执行* 的，先执行指令1，然后再执行指令2。假设每个步骤需要消耗1个cpu时间周期，那么执行这两个指令需要消耗10个cpu时间周期，这样做效率太低。`事实上指令都是并行执行的，当然在第一条指令在执行IF的时候，第二条指令是不能进行IF的，因为 *指令寄存器* 等不能被同时占用`。所以就如上图所示，两条指令是`一种相对错开的方式并行执行`。当指令1执行ID的时候，指令2执行IF。这样只用6个cpu时间周期就执行了两个指令，效率比较高。
 
 按照这个思路我们来看下A=B+C的指令是如何执行的。
 
-
+![](https://github.com/wenhao90/HighConcurrencySeries/blob/master/images/high_concurrent/14.jpg)
 
 如图所示，ADD操作时有一个空闲（X）操作，因为当想让B和C相加的时候，在图中ADD的X操作时，C还没从内存中读取（当MEM操作完成时，C才从内存中读取。这里会有一个疑问，此时还没有回写（WB）到R2中，怎么会将R1与R1相加。那是因为在硬件电路当中，会使用一种叫“旁路”的技术直接把数据从硬件当中读取出来，所以不需要等待WB执行完才进行ADD）。所以ADD操作中会有一个空闲（X）时间。在SW操作中，因为EX指令不能和ADD的EX指令同时进行，所以也会有一个空闲（X）时间。
 
@@ -72,25 +74,28 @@ a=b+c
 d=e-f
 ```
 
+对应的指令如下图
 
+![](https://github.com/wenhao90/HighConcurrencySeries/blob/master/images/high_concurrent/15.jpg)
 
 原因和上面的类似，这里就不分析了。我们发现，这里的X很多，浪费的时间周期很多，性能也被影响。有没有办法使X的数量减少呢？
 
 我们希望用一些操作把X的空闲时间填充掉，因为ADD与上面的指令有数据依赖，我们希望用一些没有数据依赖的指令去填充掉这些因为数据依赖而产生的空闲时间。
 
+![](https://github.com/wenhao90/HighConcurrencySeries/blob/master/images/high_concurrent/16.jpg)
 
 我们将指令的顺序进行了改变
 
+![](https://github.com/wenhao90/HighConcurrencySeries/blob/master/images/high_concurrent/17.jpg)
 
+改变了指令顺序以后，X被消除了，总体的运行时间周期也减少了。*指令重排* 可以使流水线更加顺畅。
 
-改变了指令顺序以后，X被消除了。总体的运行时间周期也减少了。<br/>
-`指令重排`可以使流水线更加顺畅。<br/>
-当然指令重排的原则是`不能破坏串行程序的语义`，例如a=1,b=a+1，这种指令就不会重排了，因为重排的串行结果和原先的不同。
+当然指令重排的`原则是不能破坏串行程序的语义`，例如a=1,b=a+1，这种指令就不会重排了，因为重排的串行结果和原先的不同。
 
-指令重排只是编译器或者CPU的优化一种方式，而这种优化就造成了本章一开始程序的问题。<br/>
-如何解决呢？用volatile关键字，这个后面的系列会介绍到。
+指令重排只是编译器或者CPU的优化一种方式，而这种优化就造成了本章一开始程序的问题。如何解决呢？用volatile关键字，这个后面的系列会介绍到。
 
-#### 可见性
+### 3. 可见性
+
 > 可见性是指当一个线程修改了某一个共享变量的值，其他线程是否能够立即知道这个修改。
 
 可见性问题可能有各个环节产生。
@@ -144,27 +149,23 @@ true
 只会打印出这两句话，而不会打印出finish loop。可是能够发现stop的值已经是true了。<br/>
 该Blog作者用工具将程序还原为汇编代码
 
-
-
-
+![](https://github.com/wenhao90/HighConcurrencySeries/blob/master/images/high_concurrent/18.gif)
 
 这里只截取了一部分汇编代码，红色部分为循环部分，可以清楚得看到只有在0x0193bf9d才进行了stop的验证，而红色部分并没有取stop的值，所以才进行了无限循环。
 
-这是JVM优化后的结果。如何避免呢？和指令重排一样，用`volatile关键字`。<br/>
-如果加入了volatile，再还原为汇编代码就会发现，每次循环都会get一下stop的值。
+这是JVM优化后的结果。如何避免呢？和指令重排一样，`使用volatile关键字。如果加入了volatile，再还原为汇编代码就会发现，每次循环都会get一下stop的值。
 
 接下来看一些在“Java语言规范”中的示例
 
-
+![](https://github.com/wenhao90/HighConcurrencySeries/blob/master/images/high_concurrent/19.gif)
 
 上图说明了指令重排将会导致结果不同
 
-
-
+![](https://github.com/wenhao90/HighConcurrencySeries/blob/master/images/high_concurrent/20.gif)
 
 上图使r5=r2的原因是，r2=r1.x，r5=r1.x，在编译时直接将其优化成r5=r2。最后导致结果不同。
 
-#### Happen-Before
+### 4. Happen-Before
 
 + 程序顺序原则：一个线程内保证语义的串行性
 + volatile规则：volatile变量的写，先发生于读，这保证了volatile变量的可见性
@@ -180,11 +181,15 @@ true
 
 ## 线程安全的概念
 
-> 指某个函数、函数库在`多线程`环境中被调用时，能够正确地处理各个线程的局部变量，使程序功能正确完成。
+> 指某个函数、函数库在 *多线程* 环境中被调用时，能够正确地处理各个线程的局部变量，使程序功能正确完成。
 
-比如最开始所说的i++的例子
+比如最开始所说的i++的例子, 就会导致线程不安全。
 
-就会导致线程不安全。
+![](https://github.com/wenhao90/HighConcurrencySeries/blob/master/images/high_concurrent/21.jpg)
+
+为了实现线程安全，就不必在多线程环境下将代码进行同步，可以使用synchronized关键字以及Lock类。
+
+synchronized和Lock的比较请查看 [synchronized和ReentrantLock的比较](https://github.com/wenhao90/Java/wiki/Compare-with-synchronized-and-ReentrantLock)
 
 
 原文网址：http://www.importnew.com/21245.html
